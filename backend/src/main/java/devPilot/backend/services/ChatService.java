@@ -96,21 +96,25 @@ public class ChatService {
             throw new BadRequestException("Repository is not ready for chat");
         }
 
-        // 2. Persist the user's message
+        // 2. Load recent conversation history before persisting the new user message
+        List<ChatMessage> history = chatMessageRepository.findBySessionIdOrderByCreatedAtAsc(session.getId());
+
+        // 3. Persist the user's message
         ChatMessage userMessage = chatMessageRepository.save(ChatMessage.builder()
                 .sessionId(session.getId())
                 .role(MessageRole.USER)
                 .content(userContent)
                 .build());
 
-        // 3. RAG retrieval — find code chunks similar to the question
+        // 4. RAG retrieval — find code chunks similar to the question
         var retrievedContext = codeContextRetriever.retrieve(repo.getId(), userContent);
 
-        // 4. Build LLM prompts from retrieved context + question
+        // 5. Build LLM prompts from overview + history + retrieved context + question
         String systemPrompt = chatPromptBuilder.systemPrompt(repo.getFullName());
-        String userPrompt = chatPromptBuilder.userPrompt(retrievedContext.contextText(), userContent);
+        String userPrompt = chatPromptBuilder.userPrompt(
+                repo.getRepoOverview(), retrievedContext.contextText(), history, userContent);
 
-        // 5. Stream OpenAI response to the client (SSE)
+        // 6. Stream AI response to the client (SSE)
         return chatStreamHandler.stream(
                 session.getId(),
                 toMessageResponse(userMessage),

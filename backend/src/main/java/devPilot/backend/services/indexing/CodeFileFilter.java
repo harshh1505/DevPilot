@@ -41,7 +41,21 @@ public class CodeFileFilter {
             "pnpm-lock.yaml",
             "composer.lock",
             "cargo.lock",
-            "poetry.lock");
+            "poetry.lock",
+            "id_rsa",
+            "id_ed25519",
+            "id_ecdsa");
+
+    private static final Set<String> SKIP_SENSITIVE_PREFIXES = Set.of(
+            "secrets.",
+            "credentials.",
+            "service-account");
+
+    private static final java.util.regex.Pattern PRIVATE_KEY_BLOCK = java.util.regex.Pattern.compile(
+            "-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----");
+
+    private static final java.util.regex.Pattern TOKEN_PATTERN = java.util.regex.Pattern.compile(
+            "(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gsk_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})");
 // backend\src\main\java\devPilot\backend\repository\filename.java
     public boolean isEligible(String path, long sizeBytes, long maxFileBytes) {
         if (path == null || path.isBlank()) {
@@ -59,6 +73,11 @@ public class CodeFileFilter {
         String fileName = lower.substring(lower.lastIndexOf('/') + 1);
         if (SKIP_FILENAMES.contains(fileName)) {
             return false;
+        }
+        for (String prefix : SKIP_SENSITIVE_PREFIXES) {
+            if (fileName.startsWith(prefix)) {
+                return false;
+            }
         }
         if (fileName.startsWith(".")) {
             return false;
@@ -93,5 +112,16 @@ public class CodeFileFilter {
             return "text";
         }
         return fileName.substring(dot + 1);
+    }
+
+    /**
+     * Redacts common secret tokens and private key blocks before embedding into the vector store.
+     */
+    public String redactSecrets(String content) {
+        if (content == null || content.isEmpty()) {
+            return content;
+        }
+        String redacted = PRIVATE_KEY_BLOCK.matcher(content).replaceAll("[REDACTED_PRIVATE_KEY]");
+        return TOKEN_PATTERN.matcher(redacted).replaceAll("[REDACTED_SECRET]");
     }
 }

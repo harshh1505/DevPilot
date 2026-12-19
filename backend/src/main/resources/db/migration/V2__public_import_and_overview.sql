@@ -1,0 +1,3 @@
+ALTER TABLE repositories
+    ADD COLUMN IF NOT EXISTS imported_by_url BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS repo_overview TEXT;

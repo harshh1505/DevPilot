@@ -57,6 +57,12 @@
                 </div>
             </div>
 
+            <form id="import-form" class="card row-gap">
+                <input type="text" id="import-url-input" class="input" style="flex:1;min-width:240px;"
+                    placeholder="Import any public GitHub repo (e.g. https://github.com/owner/repo or owner/repo)..." required>
+                <button type="submit" id="import-btn" class="btn btn-outline">Import Public Repo</button>
+            </form>
+
             <div id="repos-state" class="card center-box hidden">
                 <p id="repos-state-text" class="muted"></p>
                 <button type="button" id="retry-repos-btn" class="btn btn-primary hidden">Try Again</button>
@@ -79,6 +85,7 @@
                     </div>
                 </div>
                 <div class="row-gap">
+                    <button type="button" id="learn-repo-btn" class="btn btn-primary btn-sm hidden">Learn 0&rarr;100</button>
                     <a id="chat-github-link" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">GitHub &nearr;</a>
                     <button type="button" id="reindex-btn" class="btn btn-outline btn-sm">Re-index</button>
                 </div>

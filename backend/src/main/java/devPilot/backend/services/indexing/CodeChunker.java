@@ -4,27 +4,41 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.IntStream;
+import java.util.regex.Pattern;
 
 import org.springframework.ai.document.Document;
-import org.springframework.ai.transformer.splitter.TokenTextSplitter;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import devPilot.backend.services.ai.RagSettings;
 
+/**
+ * Line-aware, boundary-preferring code chunker that records {@code startLine} and {@code endLine}
+ * metadata for accurate citations and applies configurable overlap between adjacent chunks.
+ */
 @Component
 public class CodeChunker {
-    private final TokenTextSplitter splitter;
+
+    private static final int MIN_CHUNK_CHARS = 200;
+    private static final Pattern BOUNDARY_LINE = Pattern.compile(
+            "^\\s*(public|private|protected|class|interface|record|enum|def|async\\s+def|function|export|func|fn|impl|struct|type)\\b.*");
+
+    private final int maxChunkChars;
+    private final int chunkOverlapChars;
     private final CodeFileFilter fileFilter;
 
+    public CodeChunker(int maxChunkChars, CodeFileFilter fileFilter) {
+        this(maxChunkChars, 100, fileFilter);
+    }
+
+    @Autowired
     public CodeChunker(
-            @Value("${app.indexing.max-chunk-size:${app.indexing.chunk-size:800}}") int chunkSize,
+            @Value("${app.indexing.max-chunk-size:${app.indexing.chunk-size:800}}") int maxChunkChars,
+            @Value("${app.indexing.chunk-overlap:100}") int chunkOverlapChars,
             CodeFileFilter fileFilter) {
-        int chunkTokens = Math.max(50, chunkSize / 4);
-        this.splitter = TokenTextSplitter.builder()
-                .withChunkSize(chunkTokens)
-                .build();
+        this.maxChunkChars = Math.max(MIN_CHUNK_CHARS, maxChunkChars);
+        this.chunkOverlapChars = Math.max(0, Math.min(chunkOverlapChars, this.maxChunkChars / 2));
         this.fileFilter = fileFilter;
     }
 
@@ -33,48 +47,103 @@ public class CodeChunker {
             return List.of();
         }
 
+        String sanitized = fileFilter.redactSecrets(content);
         String language = fileFilter.detectLanguage(filePath);
-        String header = "// File: " + filePath + "\n";
-
-        Document source = new Document(header + content, baseMetadata(repoId, filePath, language));
-        List<Document> split = splitter.apply(List.of(source));
+        String[] lines = sanitized.split("\\r?\\n", -1);
 
         List<Document> documents = new ArrayList<>();
+        int startIdx = 0;
+        int chunkIndex = 0;
 
-        for (int i = 0; i < split.size(); i++) {
-                 Document document = withChunkIndex(
-                    split.get(i),
-                    repoId,
-                    filePath,
-                    language,
-                    i
-                    );
+        while (startIdx < lines.length) {
+            int currentChars = 0;
+            int endIdx = startIdx;
+            int lastPreferredBreak = -1;
 
-                 documents.add(document);
+            while (endIdx < lines.length) {
+                int lineLen = lines[endIdx].length() + 1;
+                if (endIdx > startIdx && currentChars + lineLen > maxChunkChars) {
+                    break;
+                }
+                currentChars += lineLen;
+
+                if (currentChars >= maxChunkChars / 2 && endIdx > startIdx) {
+                    String trimmed = lines[endIdx].trim();
+                    if (trimmed.isEmpty() || BOUNDARY_LINE.matcher(lines[endIdx]).matches()) {
+                        lastPreferredBreak = endIdx;
+                    }
+                }
+                endIdx++;
             }
 
-            return documents;
+            if (endIdx < lines.length && lastPreferredBreak > startIdx) {
+                endIdx = lastPreferredBreak;
+            }
+
+            int startLine = startIdx + 1;
+            int endLine = endIdx;
+            String body = joinLines(lines, startIdx, endIdx);
+            if (!body.isBlank()) {
+                String header = "// File: " + filePath + " (lines " + startLine + "-" + endLine + ")\n";
+                documents.add(new Document(
+                        header + body,
+                        metadata(repoId, filePath, language, chunkIndex, startLine, endLine)));
+                chunkIndex++;
+            }
+
+            if (endIdx >= lines.length) {
+                break;
+            }
+
+            int nextStart = computeOverlapStart(lines, startIdx, endIdx);
+            startIdx = Math.max(startIdx + 1, nextStart);
+        }
+
+        return documents;
     }
 
-    private static Map<String, Object> baseMetadata(String repoId, String filePath, String language) {
+    private int computeOverlapStart(String[] lines, int chunkStart, int chunkEnd) {
+        if (chunkOverlapChars <= 0) {
+            return chunkEnd;
+        }
+        int overlapChars = 0;
+        int idx = chunkEnd;
+        while (idx > chunkStart + 1) {
+            int prevLen = lines[idx - 1].length() + 1;
+            if (overlapChars + prevLen > chunkOverlapChars) {
+                break;
+            }
+            overlapChars += prevLen;
+            idx--;
+        }
+        return idx;
+    }
+
+    private static String joinLines(String[] lines, int startInclusive, int endExclusive) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = startInclusive; i < endExclusive; i++) {
+            if (i > startInclusive) {
+                sb.append('\n');
+            }
+            sb.append(lines[i]);
+        }
+        return sb.toString();
+    }
+
+    private static Map<String, Object> metadata(
+            String repoId,
+            String filePath,
+            String language,
+            int chunkIndex,
+            int startLine,
+            int endLine) {
         Map<String, Object> metadata = new HashMap<>();
         metadata.put(RagSettings.METADATA_REPO_ID, repoId);
         metadata.put("filePath", filePath);
         metadata.put("language", language);
-        return metadata;
-    }
-
-    private static Document withChunkIndex(
-            Document chunk,
-            String repoId,
-            String filePath,
-            String language,
-            int chunkIndex) {
-        Map<String, Object> metadata = new HashMap<>(chunk.getMetadata());
-        metadata.put(RagSettings.METADATA_REPO_ID, repoId);
-        metadata.put("filePath", filePath);
-        metadata.put("language", language);
         metadata.put("chunkIndex", chunkIndex);
-        return new Document(chunk.getText(), metadata);
+        metadata.put("startLine", startLine);
+        metadata.put("endLine", endLine);
+        return metadata;
     }
 }

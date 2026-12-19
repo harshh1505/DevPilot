@@ -27,6 +27,7 @@ public class CodeContextRetriever {
         var search = SearchRequest.builder()
                 .query(question)
                 .topK(RagSettings.TOP_K_CHUNKS)
+                .similarityThreshold(RagSettings.SIMILARITY_THRESHOLD)
                 .filterExpression(filter)
                 .build();
 
@@ -37,10 +38,22 @@ public class CodeContextRetriever {
                 .distinct()
                 .toList();
 
-        var contextText = documents.stream()
-                .map(Document::getText)
-                .collect(Collectors.joining("\n\n---\n\n"));
+        StringBuilder contextBuilder = new StringBuilder();
+        for (Document doc : documents) {
+            String text = doc.getText();
+            if (text == null || text.isBlank()) {
+                continue;
+            }
+            if (contextBuilder.length() + text.length() > RagSettings.MAX_CONTEXT_CHARS) {
+                break;
+            }
+            if (!contextBuilder.isEmpty()) {
+                contextBuilder.append("\n\n---\n\n");
+            }
+            contextBuilder.append(text);
+        }
 
+        String contextText = contextBuilder.toString();
         if (contextText.isBlank()) {
             contextText = NO_MATCHES;
         }

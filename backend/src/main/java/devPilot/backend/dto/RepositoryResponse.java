@@ -14,6 +14,7 @@ public record RepositoryResponse(
     String name,
     String fullName,
     @JsonProperty("isPrivate") boolean isPrivate,
+    boolean importedByUrl,
     String defaultBranch,
     String language,
     String htmlUrl,

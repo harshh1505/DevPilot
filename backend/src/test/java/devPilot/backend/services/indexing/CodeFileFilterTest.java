@@ -32,4 +32,14 @@ class CodeFileFilterTest {
         long oversized = MAX_FILE_SIZE + 1024L;
         assertFalse(filter.isEligible("src/Main.java", oversized, MAX_FILE_SIZE), "Should reject files exceeding max size limit");
     }
+
+    @Test
+    void shouldRejectSensitiveFilesAndRedactSecrets() {
+        assertFalse(filter.isEligible("config/secrets.json", DEFAULT_FILE_SIZE, MAX_FILE_SIZE));
+        assertFalse(filter.isEligible("credentials.yml", DEFAULT_FILE_SIZE, MAX_FILE_SIZE));
+
+        String raw = "token=ghp_1234567890abcdefghijklmnop";
+        String redacted = filter.redactSecrets(raw);
+        assertEquals("token=[REDACTED_SECRET]", redacted);
+    }
 }

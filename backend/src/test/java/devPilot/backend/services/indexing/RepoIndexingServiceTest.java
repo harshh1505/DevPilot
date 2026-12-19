@@ -1,13 +1,13 @@
 package devPilot.backend.services.indexing;
 
-import devPilot.backend.entity.IndexStatus;
-import devPilot.backend.entity.Repository;
-import devPilot.backend.exceptions.BadRequestException;
-import devPilot.backend.exceptions.NotFoundException;
-import devPilot.backend.repository.RepositoryRepository;
-import devPilot.backend.services.UserService;
-import devPilot.backend.services.github.GitHubRateLimiter;
-import devPilot.backend.services.github.GithubApiClient;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -16,21 +16,24 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.vectorstore.filter.Filter;
 
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.UUID;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import devPilot.backend.entity.IndexStatus;
+import devPilot.backend.entity.Repository;
+import devPilot.backend.exceptions.BadRequestException;
+import devPilot.backend.exceptions.NotFoundException;
+import devPilot.backend.repository.RepositoryRepository;
+import devPilot.backend.services.UserService;
+import devPilot.backend.services.github.GithubApiClient;
 
 @ExtendWith(MockitoExtension.class)
 class IndexingServiceTest {
 
     @Mock
     private RepositoryRepository repositoryRepository;
+
+    @Mock
+    private IndexingProgressService progressService;
 
     @Mock
     private UserService userService;
@@ -43,9 +46,6 @@ class IndexingServiceTest {
 
     @Mock
     private CodeChunker codeChunker;
-
-    @Mock
-    private GitHubRateLimiter rateLimiter;
 
     @Mock
     private VectorStore vectorStore;
@@ -66,6 +66,7 @@ class IndexingServiceTest {
         mockRepo.setId(repoId);
         mockRepo.setOwner("owner");
         mockRepo.setName("repo-name");
+        mockRepo.setFullName("owner/repo-name");
         mockRepo.setDefaultBranch("main");
         mockRepo.setIndexStatus(IndexStatus.FAILED);
     }
@@ -108,35 +109,37 @@ class IndexingServiceTest {
         when(repositoryRepository.findById(repoId)).thenReturn(Optional.of(mockRepo));
         when(userService.decryptAccessToken(any())).thenReturn("decrypted-token");
 
-        Map<String, Object> mockTree = Map.of(
-            "tree", List.of(Map.of("type", "blob", "path", "src/Main.java", "size", 500L))
-        );
-        when(gitHubApiClient.getRepoTree("decrypted-token", "owner", "repo-name", "main")).thenReturn(mockTree);
-        when(fileFilter.isEligible(eq("src/Main.java"), anyLong(), anyLong())).thenReturn(true);
-        when(gitHubApiClient.getFileContent("decrypted-token", "owner", "repo-name", "src/Main.java")).thenReturn("code content");
+        doAnswer(invocation -> {
+            GithubApiClient.ArchiveFileConsumer consumer = invocation.getArgument(5);
+            consumer.accept("src/Main.java", 500L, "code content");
+            return null;
+        }).when(gitHubApiClient).streamRepoZipball(
+                eq("decrypted-token"),
+                eq("owner"),
+                eq("repo-name"),
+                eq("main"),
+                anyLong(),
+                any());
 
+        when(fileFilter.isEligible(eq("src/Main.java"), anyLong(), anyLong())).thenReturn(true);
         Document mockDocument = new Document("code content");
         when(codeChunker.chunkFile(repoId.toString(), "src/Main.java", "code content")).thenReturn(List.of(mockDocument));
-        when(repositoryRepository.save(any(Repository.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         indexingService.indexAsync(repoId, userId);
 
         verify(vectorStore, times(1)).add(anyList());
-        verify(rateLimiter, times(1)).pause();
-        assertEquals(IndexStatus.READY, mockRepo.getIndexStatus());
-        assertEquals(1, mockRepo.getFilesProcessed());
-        assertEquals(1, mockRepo.getChunkCount());
+        verify(vectorStore, times(1)).delete(any(Filter.Expression.class));
+        verify(progressService, times(1)).markReady(
+                eq(repoId), eq(1), eq(1), eq(1), eq("owner/repo-name"), anyString());
     }
 
     @Test
     void shouldHandleFailureDuringIndexing() {
         when(repositoryRepository.findById(repoId)).thenReturn(Optional.of(mockRepo));
         when(userService.decryptAccessToken(any())).thenThrow(new RuntimeException("Decryption error"));
-        when(repositoryRepository.save(any(Repository.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         indexingService.indexAsync(repoId, userId);
 
-        assertEquals(IndexStatus.FAILED, mockRepo.getIndexStatus());
-        assertEquals("Decryption error", mockRepo.getErrorMessage());
+        verify(progressService, times(1)).markFailed(repoId, "Decryption error");
     }
 }

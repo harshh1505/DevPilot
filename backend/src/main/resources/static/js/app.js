@@ -209,6 +209,7 @@ async function renderRepoView(repo) {
     el("chat-repo-meta").textContent = `Branch: ${repo.defaultBranch} · ${repo.chunkCount || 0} chunks indexed`;
     el("chat-github-link").href = repo.htmlUrl || "#";
     el("reindex-btn").disabled = repo.indexStatus === "INDEXING";
+    el("learn-repo-btn").classList.toggle("hidden", repo.indexStatus !== "READY");
 
     if (repo.indexStatus === "READY") {
         el("indexing-panel").classList.add("hidden");
@@ -299,7 +300,11 @@ function renderMessages(streamingText = "") {
     box.innerHTML = "";
 
     if (state.messages.length === 0 && !streamingText) {
-        box.innerHTML = `<p class="muted small" style="margin:auto;">Ask a question about ${state.currentRepo.fullName} to start chatting.</p>`;
+        const empty = document.createElement("p");
+        empty.className = "muted small";
+        empty.style.margin = "auto";
+        empty.textContent = `Ask a question about ${state.currentRepo.fullName} to start chatting.`;
+        box.appendChild(empty);
         return;
     }
 
@@ -341,9 +346,14 @@ function renderMessages(streamingText = "") {
 async function sendChatMessage(e) {
     e.preventDefault();
     const content = el("chat-input").value.trim();
+    if (!content) return;
+    el("chat-input").value = "";
+    await submitChatPrompt(content, true);
+}
+
+async function submitChatPrompt(content, restoreOnError = false) {
     if (!content || state.streaming || !state.currentSessionId) return;
 
-    el("chat-input").value = "";
     el("chat-error").classList.add("hidden");
 
     const tempId = "temp-" + Date.now();
@@ -376,7 +386,7 @@ async function sendChatMessage(e) {
     } catch (err) {
         if (err.name !== "AbortError") {
             state.messages = state.messages.filter((m) => m.id !== tempId);
-            el("chat-input").value = content;
+            if (restoreOnError) el("chat-input").value = content;
             el("chat-error").textContent = `Message failed: ${err.message}`;
             el("chat-error").classList.remove("hidden");
         }
@@ -400,6 +410,30 @@ document.addEventListener("DOMContentLoaded", async () => {
     el("logout-btn").onclick = async () => { await Auth.logout(); showLogin(); };
 
     el("sync-btn").onclick = () => loadDashboard(true);
+    el("import-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const input = el("import-url-input");
+        const url = input.value.trim();
+        if (!url) return;
+        const btn = el("import-btn");
+        btn.disabled = true;
+        btn.textContent = "Importing...";
+        try {
+            const imported = await Api.importPublicRepo(url);
+            input.value = "";
+            const exists = state.repos.some((r) => r.id === imported.id);
+            state.repos = exists
+                ? state.repos.map((r) => (r.id === imported.id ? imported : r))
+                : [imported, ...state.repos];
+            renderRepos();
+            await openRepo(imported.id);
+        } catch (err) {
+            showAlert(`Could not import repository: ${err.message}`);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = "Import Public Repo";
+        }
+    };
     el("retry-repos-btn").onclick = () => loadDashboard(false);
     el("search-input").oninput = renderRepos;
     el("status-filter").onchange = renderRepos;
@@ -407,10 +441,24 @@ document.addEventListener("DOMContentLoaded", async () => {
     el("back-btn").onclick = () => { loadDashboard(false); };
     el("start-index-btn").onclick = () => triggerIndexing(state.currentRepo.id);
     el("reindex-btn").onclick = () => triggerIndexing(state.currentRepo.id);
+    el("learn-repo-btn").onclick = () => {
+        const prompt =
+            "Teach me this entire repository from 0 to 100 in a clear, structured walkthrough:\n" +
+            "1) Purpose & Tech Stack (0-25%)\n" +
+            "2) Folder Structure & Entry Points (25-50%)\n" +
+            "3) Core Data / Request Flow (50-75%)\n" +
+            "4) Key Modules, Patterns & How to Run/Extend It (75-100%)\n" +
+            "Cite exact file paths and line numbers where relevant.";
+        submitChatPrompt(prompt, false);
+    };
     el("new-session-btn").onclick = async () => {
-        const s = await Api.createSession(state.currentRepo.id, "New chat");
-        state.sessions.unshift(s);
-        selectSession(s.id);
+        try {
+            const s = await Api.createSession(state.currentRepo.id, "New chat");
+            state.sessions.unshift(s);
+            selectSession(s.id);
+        } catch (err) {
+            showAlert(`Could not create chat session: ${err.message}`);
+        }
     };
 
     el("chat-form").onsubmit = sendChatMessage;

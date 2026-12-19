@@ -56,8 +56,15 @@ public class ChatStreamHandler {
                     .content()
                     .doOnNext(token -> appendToken(emitter, fullReply, token))
                     .doOnError(err -> {
-                        log.error("Chat stream error", err);
-                        emitter.completeWithError(err);
+                        log.error("Chat stream error for session {}", sessionId, err);
+                        try {
+                            emitter.send(SseEmitter.event()
+                                    .name("error")
+                                    .data(java.util.Map.of("message", "AI response failed. Please try again.")));
+                            emitter.complete();
+                        } catch (Exception sendEx) {
+                            emitter.completeWithError(err);
+                        }
                     })
                     .doOnComplete(() -> completeStream(
                             emitter, sessionId, fullReply, citations))

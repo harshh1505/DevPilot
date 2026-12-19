@@ -11,8 +11,10 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import jakarta.persistence.Version;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -47,6 +49,13 @@ public class Repository {
 
     @Column(name = "is_private", nullable = false)
     private boolean isPrivate;
+
+    @Column(name = "imported_by_url", nullable = false)
+    @Builder.Default
+    private boolean importedByUrl = false;
+
+    @Column(name = "repo_overview", columnDefinition = "TEXT")
+    private String repoOverview;
 
     @Column(name = "default_branch", nullable = false, length = 100)
     private String defaultBranch;
@@ -83,6 +92,9 @@ public class Repository {
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
 
+    @Version
+    private Long version;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -102,6 +114,12 @@ public class Repository {
       {
         indexStatus=IndexStatus.PENDING;
       }
+    }
+
+    @PreUpdate
+    void onUpdate()
+    {
+      updatedAt = Instant.now();
     }
     
 }

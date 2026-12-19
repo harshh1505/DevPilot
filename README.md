@@ -98,7 +98,7 @@ Spring Boot automatically serves everything in `backend/src/main/resources/stati
 2. **Maven**: Included via the project's Maven Wrapper (`./mvnw` on macOS/Linux, `mvnw.cmd` on Windows), or a local Maven 3.9+ installation.
 3. **Docker & Docker Compose**: Required to run PostgreSQL 16 with the `pgvector` extension (`pgvector/pgvector:pg16`).
 4. **GitHub Account**: To create a GitHub OAuth App (`GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`).
-5. **OpenAI API Key**: Required for repository embedding (`text-embedding-3-small`) and RAG chat (`gpt-4o-mini`).
+5. **Groq API Key**: Required for RAG chat (`openai/gpt-oss-120b` via Groq's OpenAI-compatible API). Embeddings run locally via `TransformersEmbeddingModel` (`onnx/model.onnx`).
 
 ---
 
@@ -124,7 +124,7 @@ Before starting the backend, set the following environment variables in your ter
 | :--- | :--- | :--- | :--- |
 | `GITHUB_CLIENT_ID` | **Yes** | `your-github-client-id` | Client ID from your GitHub OAuth App |
 | `GITHUB_CLIENT_SECRET` | **Yes** | `your-github-client-secret` | Client Secret from your GitHub OAuth App |
-| `OPENAI_API_KEY` | **Yes** (for indexing & chat) | *(empty)* | OpenAI API key used by Spring AI |
+| `GROQ_API_KEY` | **Yes** (for chat) | *(empty)* | Groq API key used by Spring AI chat client |
 | `DB_URL` | No | `jdbc:postgresql://localhost:5433/devpilot` | JDBC URL for the PostgreSQL + pgvector database |
 | `DB_USERNAME` | No | `postgres` | Database username |
 | `DB_PASSWORD` | No | `postgres` | Database password |
@@ -166,13 +166,13 @@ docker compose up -d
      ```bash
      export GITHUB_CLIENT_ID="your_actual_github_client_id"
      export GITHUB_CLIENT_SECRET="your_actual_github_client_secret"
-     export OPENAI_API_KEY="sk-your_actual_openai_api_key"
+     export GROQ_API_KEY="gsk_your_actual_groq_api_key"
      ```
    - **Windows (PowerShell)**:
      ```powershell
      $env:GITHUB_CLIENT_ID="your_actual_github_client_id"
      $env:GITHUB_CLIENT_SECRET="your_actual_github_client_secret"
-     $env:OPENAI_API_KEY="sk-your_actual_openai_api_key"
+     $env:GROQ_API_KEY="gsk_your_actual_groq_api_key"
      ```
 
 3. **Start the Spring Boot application**:
@@ -220,7 +220,7 @@ docker compose up -d
 - **`app.token-encryptor-salt must be exactly 16 hexadecimal characters`**:
   - `CryptoConfig` validates that `TOKEN_ENCRYPTOR_SALT` is 16 hex characters (`0-9`, `a-f`). Keep the default `deadbeecfcafebab` or generate another 16-char hex string. If you change the password or salt later, previously stored encrypted GitHub tokens in the `users` table cannot be decrypted until you log in with GitHub again.
 - **Indexing fails immediately (`FAILED` status)**:
-  - Check the error message displayed on the repository card or chat view. Almost always, this means `OPENAI_API_KEY` is missing, invalid, or out of quota (Spring AI calls OpenAI's `text-embedding-3-small` model to embed code chunks).
+  - Check the error message displayed on the repository card or chat view. Note that embeddings run locally via ONNX (`onnx/model.onnx`), while chat requires a valid `GROQ_API_KEY`.
 
 ---
 

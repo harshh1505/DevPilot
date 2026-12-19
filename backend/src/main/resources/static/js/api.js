@@ -7,11 +7,33 @@ class ApiError extends Error {
     }
 }
 
+function getCookie(name) {
+    const prefix = name + "=";
+    for (const part of document.cookie.split(";")) {
+        const trimmed = part.trim();
+        if (trimmed.startsWith(prefix)) {
+            return decodeURIComponent(trimmed.slice(prefix.length));
+        }
+    }
+    return null;
+}
+
+function attachCsrfHeader(method, headers) {
+    const upper = (method || "GET").toUpperCase();
+    if (upper !== "GET" && upper !== "HEAD" && upper !== "OPTIONS") {
+        const token = getCookie("XSRF-TOKEN");
+        if (token) {
+            headers["X-XSRF-TOKEN"] = token;
+        }
+    }
+}
+
 async function apiRequest(path, options = {}) {
     const headers = { Accept: "application/json", ...(options.headers || {}) };
     if (options.body && !headers["Content-Type"]) {
         headers["Content-Type"] = "application/json";
     }
+    attachCsrfHeader(options.method, headers);
 
     const res = await fetch(CONFIG.API_BASE_URL + path, {
         ...options,
@@ -42,6 +64,11 @@ const Api = {
     logout: () => apiRequest("/api/auth/logout", { method: "POST" }),
 
     listRepos: (refresh = false) => apiRequest(`/api/repos?refresh=${refresh}`),
+    importPublicRepo: (url) =>
+        apiRequest("/api/repos/import", {
+            method: "POST",
+            body: JSON.stringify({ url })
+        }),
     getRepo: (id) => apiRequest(`/api/repos/${id}`),
     getRepoStatus: (id) => apiRequest(`/api/repos/${id}/status`),
     startIndex: (id) => apiRequest(`/api/repos/${id}/index`, { method: "POST" }),
@@ -56,10 +83,12 @@ const Api = {
 
     // Reads Server-Sent Events (SSE) streamed from POST /api/chat/sessions/{id}/messages
     async streamMessage(sessionId, content, handlers = {}) {
+        const headers = { "Content-Type": "application/json", Accept: "text/event-stream" };
+        attachCsrfHeader("POST", headers);
         const res = await fetch(`${CONFIG.API_BASE_URL}/api/chat/sessions/${sessionId}/messages`, {
             method: "POST",
             credentials: "include",
-            headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+            headers,
             body: JSON.stringify({ content }),
             signal: handlers.signal
         });
@@ -96,8 +125,11 @@ const Api = {
                     if (eventName === "token") handlers.onToken?.(String(parsed));
                     else if (eventName === "user_message") handlers.onUserMessage?.(parsed);
                     else if (eventName === "assistant_message") handlers.onAssistantMessage?.(parsed);
-                } catch {
+                    else if (eventName === "error") throw new ApiError(500, parsed.message || "Streaming failed");
+                } catch (err) {
+                    if (err instanceof ApiError) throw err;
                     if (eventName === "token") handlers.onToken?.(data);
+                    else if (eventName === "error") throw new ApiError(500, data || "Streaming failed");
                 }
             }
         }
